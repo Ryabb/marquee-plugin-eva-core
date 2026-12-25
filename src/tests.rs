@@ -334,3 +334,89 @@ fn downloads_are_read_again_only_while_there_is_something_to_see() {
     app.answer("/downloads", 200, json!({"available": false, "active": [], "waiting": [], "not_found": []}));
     assert!(app.shows("downloads", "no Lidarr") && app.timer.is_none());
 }
+
+/// The Find page with an artist open on it.
+fn artist(admin: bool, requests: Value) -> App {
+    let mut app = App::signed_in();
+    app.open("find");
+    app.enter("find", "query", "mara & co");
+    let hit = json!({"mbid": "a1", "name": "Mara Lind", "type": "Person", "area": "Sweden", "disambiguation": "", "image_url": "https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg", "navidrome_id": null});
+    let far = json!({"mbid": "a2", "name": "Low Tide Choir", "image_url": "https://img.example.com/2.jpg", "navidrome_id": "n2"});
+    app.answer("/catalog/search?q=mara%20%26%20co", 200, json!({"artists": [hit, far]}));
+    app.press("find", "artist:a1");
+    app.answer("/requests", 200, json!({"admin": admin, "lidarr": true, "requests": requests}));
+    if admin {
+        app.answer("/admin/requests", 200, json!({"waiting": [], "answered": []}));
+    }
+    app
+}
+
+fn release(id: &str, title: &str, kind: &str, state: Value) -> Value {
+    json!({"mbid": id, "title": title, "type": kind, "secondary_types": [], "first_release_date": "2010-09-01", "state": state, "dl": 0.5})
+}
+
+fn releases(list: Value) -> Value {
+    json!({"mbid": "a1", "name": "Mara Lind", "type": "Person", "area": "Sweden", "begin": "1984-02", "disambiguation": "", "releases": list, "fetch": {"available": true}, "notice": null})
+}
+
+#[test]
+fn found_artists_show_pictures_only_from_the_host_that_was_allowed() {
+    let mut app = App::signed_in();
+    app.open("find");
+    app.enter("find", "query", "x");
+    let hit = |url: &str| json!({"mbid": "a1", "name": "Mara Lind", "area": "Sweden", "type": "Person", "image_url": url});
+    app.answer("/catalog/search?q=x", 200, json!({"artists": [hit("https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg"), hit("https://img.example.com/2.jpg")]}));
+    assert!(app.shows("find", "/x/500x500-000000") && !app.shows("find", "img.example.com") && app.shows("find", "Person · Sweden"));
+    app.enter("find", "query", "nobody");
+    app.answer("/catalog/search?q=nobody", 200, json!({"artists": []}));
+    assert!(app.shows("find", "No artist named nobody"));
+}
+
+#[test]
+fn an_admin_gets_a_release_and_sees_it_come() {
+    let mut app = artist(true, json!([]));
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", Value::Null), release("r2", "Glass Rooms", "EP", json!("library"))])));
+    assert!(app.shows("find", "Person · Sweden · 1984") && app.shows("find", "In your library") && !app.shows("find", "get:r2"));
+    app.press("find", "get:r1");
+    let asked = app.answer("/catalog/artists/a1/fetch", 202, json!({"status": "sent"}));
+    assert_eq!(serde_json::from_str::<Value>(asked.body.as_deref().unwrap()).unwrap(), json!({"name": "Mara Lind", "release_group_mbid": "r1"}));
+    assert!(app.shows("find", "\"Sent\"") && !app.shows("find", "get:r1"));
+    assert_eq!((app.said.clone(), app.timer), (vec!["Sent to Lidarr".to_string()], Some(10)));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("downloading"))])));
+    assert!(app.shows("find", "2010 · 50%"));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("library"))])));
+    assert_eq!(app.timer, None);
+    app.press("find", "back");
+    assert!(app.shows("find", "artist:a1"));
+}
+
+#[test]
+fn anyone_else_requests_and_can_take_it_back() {
+    let own = json!([request(4, Some("Slow Weather"), "pending", json!({}))]);
+    let mut app = artist(false, own);
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", Value::Null), release("r2", "Glass Rooms", "Album", json!("unmonitored"))])));
+    assert!(app.shows("find", "withdraw:4") && app.shows("find", "\"Request\""));
+    app.press("find", "get:r2");
+    app.answer("/catalog/artists/a1/fetch", 400, json!({"error": "bad request: turned down lately, try in 12 days"}));
+    assert_eq!(app.said, ["turned down lately, try in 12 days"]);
+    app.press("find", "withdraw:4");
+    app.answer("/requests/4", 204, json!(null));
+}
+
+#[test]
+fn everything_is_asked_for_only_after_a_second_press() {
+    let mut app = artist(true, json!([]));
+    let many = (0..60).map(|i| release(&format!("r{i}"), "One", "Single", Value::Null)).collect::<Vec<_>>();
+    app.answer("/catalog/artists/a1", 200, releases(json!(many)));
+    assert_eq!(app.json("find").matches("get:r").count(), artist::SHOWN);
+    app.press("find", "show-all");
+    assert_eq!(app.json("find").matches("get:r").count(), 60);
+    app.press("find", "all");
+    assert!(app.out.is_empty() && app.shows("find", "all 60 releases"));
+    app.press("find", "all-yes");
+    let asked = app.answer("/catalog/artists/a1/fetch", 202, json!({"status": "sent"}));
+    assert!(asked.body.unwrap().contains("\"whole_discography\":true"));
+    assert!(app.shows("find", "Everything was sent to Lidarr") && !app.shows("find", "get:r"));
+}

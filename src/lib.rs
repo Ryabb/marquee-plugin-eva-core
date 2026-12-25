@@ -4,7 +4,9 @@
 
 mod account;
 mod api;
+mod artist;
 mod downloads;
+mod find;
 mod load;
 mod nodes;
 mod requests;
@@ -19,6 +21,8 @@ use serde_json::Value;
 
 use account::Account;
 use api::{Answer, Session};
+use artist::View;
+use find::Find;
 use load::Load;
 use nodes::notice;
 use requests::Requests;
@@ -34,16 +38,18 @@ enum Page {
     Account,
     Requests,
     Downloads,
+    Find,
 }
 
 impl Page {
-    const ALL: [Page; 3] = [Page::Account, Page::Requests, Page::Downloads];
+    const ALL: [Page; 4] = [Page::Account, Page::Requests, Page::Downloads, Page::Find];
 
     fn id(self) -> &'static str {
         match self {
             Page::Account => "account",
             Page::Requests => "requests",
             Page::Downloads => "downloads",
+            Page::Find => "find",
         }
     }
 
@@ -66,6 +72,10 @@ enum Job {
     Decline(i64),
     Downloads,
     SearchAgain(i64),
+    Find(String),
+    Artist(String),
+    /// A release of an artist's, or everything.
+    Get { artist: String, release: Option<String> },
 }
 
 /// The server Marquee Player is signed in to, taken to be eva-core until it answers otherwise.
@@ -95,6 +105,9 @@ struct Eva {
     account: Account,
     requests: Requests,
     downloads: Load<downloads::List>,
+    find: Find,
+    /// The artist open in a page's place.
+    views: BTreeMap<Page, View>,
     /// The page last opened, and when it was last opened or used.
     open: Option<Page>,
     used: i64,
@@ -151,6 +164,7 @@ impl Eva {
             _ if self.session.is_none() => vec![notice(w.signed_out, w.signed_out_text, Tone::Plain, None)],
             Page::Requests => self.requests_page(),
             Page::Downloads => self.downloads_page(),
+            Page::Find => self.find_page(),
         };
         if self.shown.get(&page) != Some(&nodes) {
             self.out.push(show_page(page.id(), nodes.clone()));
@@ -169,6 +183,7 @@ impl Eva {
             _ if self.session.is_none() => {}
             Page::Requests => self.requests_opened(),
             Page::Downloads => self.downloads_opened(),
+            Page::Find => self.find_opened(),
         }
         self.show(page);
     }
@@ -193,6 +208,11 @@ impl Eva {
                 (false, true) if self.downloads.searching() => Some(30),
                 _ => None,
             }),
+            Some(page) if self.views.contains_key(&page) => {
+                let view = &self.views[&page];
+                view.load.retry().or((view.moving() && watched).then_some(10))
+            }
+            Some(Page::Find) => self.find.load.retry(),
             None => None,
         };
         let id = "look".to_string();
@@ -207,6 +227,7 @@ impl Eva {
             Page::Account => self.account_pressed(id),
             Page::Requests => self.requests_pressed(id),
             Page::Downloads => self.downloads_pressed(id),
+            Page::Find => self.find_pressed(id),
         }
         self.show(page);
     }
@@ -216,6 +237,7 @@ impl Eva {
             Page::Account => self.account_submitted(id, value),
             Page::Requests => self.requests_submitted(id, value),
             Page::Downloads => {}
+            Page::Find => self.find_submitted(id, value),
         }
         self.show(page);
     }
@@ -238,6 +260,9 @@ impl Eva {
             Job::Decline(_) => self.request_changed(answer, w.decline_done),
             Job::Downloads => self.downloads.answered(answer, w),
             Job::SearchAgain(_) => self.search_again_answered(answer),
+            Job::Find(query) => self.find_answered(&query, answer),
+            Job::Artist(mbid) => self.artist_answered(&mbid, answer),
+            Job::Get { artist, release } => self.get_answered(&artist, release, answer),
         }
         for page in Page::ALL {
             // Shown again, the reason being typed would be gone.
@@ -280,6 +305,8 @@ impl Eva {
         self.jobs.clear();
         self.requests = Requests::default();
         self.downloads = Load::default();
+        self.find = Find::default();
+        self.views.clear();
     }
 }
 

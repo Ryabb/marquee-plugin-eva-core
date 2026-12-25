@@ -49,7 +49,7 @@ pub fn request(id: String, method: HttpMethod, server: &str, path: &str, session
 }
 
 /// An answer, by what the plugin does about it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
     Good { body: String, cookie: Option<String> },
     /// 401: not signed in, or not any more; from a sign-in, a wrong name or password.

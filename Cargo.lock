@@ -22,6 +22,7 @@ name = "marquee-plugin-eva-core"
 version = "0.1.0"
 dependencies = [
  "marquee-plugin",
+ "plugin-api",
  "serde",
  "serde_json",
 ]

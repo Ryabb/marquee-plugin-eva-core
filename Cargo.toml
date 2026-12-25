@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 marquee-plugin = { git = "https://github.com/Ryabb/MarqueePlayer", rev = "82d7a814cffa7c07bca243ceec017d110da0cad7" }
+plugin-api = { git = "https://github.com/Ryabb/MarqueePlayer", rev = "82d7a814cffa7c07bca243ceec017d110da0cad7", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -38,8 +38,10 @@ pub struct Everyones {
 #[serde(default)]
 pub struct Request {
     pub id: i64,
+    pub artist_mbid: Option<String>,
     pub artist_name: Option<String>,
-    /// None for everything by the artist.
+    /// None for everything by the artist, as its title is.
+    pub release_mbid: Option<String>,
     pub release_title: Option<String>,
     #[serde(rename = "type")]
     pub kind: Option<String>,
@@ -72,6 +74,12 @@ pub struct Requests {
 impl Requests {
     pub fn admin(&self) -> bool {
         self.mine.data.as_ref().is_some_and(|m| m.admin)
+    }
+
+    /// One's own request waiting for a release, or, with none, for everything by its artist.
+    pub fn waiting(&self, artist: &str, release: Option<&str>) -> Option<&Request> {
+        let is = |r: &&Request| r.status == "pending" && r.artist_mbid.as_deref() == Some(artist) && r.release_mbid.as_deref() == release;
+        self.mine.data.as_ref()?.requests.iter().find(is)
     }
 
     pub fn declining(&self) -> bool {

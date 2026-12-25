@@ -7,8 +7,9 @@ author = "Ryabb"
 description = "Ask eva-core for music your server lacks, follow its downloads, and see what it picks for you."
 
 [permissions]
-# The server you are signed in to, which has to be eva-core's own address.
-network = ["$server"]
+# The server you are signed in to, which has to be eva-core's own address, and where Deezer
+# keeps the artist pictures eva-core points to.
+network = ["$server", "cdn-images.dzcdn.net"]
 
 [[pages]]
 id = "account"
@@ -24,3 +25,8 @@ icon = "heart"
 id = "downloads"
 title = "Downloads"
 icon = "download"
+
+[[pages]]
+id = "find"
+title = "Find artists"
+icon = "search"
