@@ -56,6 +56,11 @@ impl<T: DeserializeOwned> Load<T> {
         };
     }
 
+    /// Not answered yet, or by an eva-core that cannot: for a place that then shows nothing.
+    pub fn nothing_to_say(&self) -> bool {
+        self.trouble == Trouble::Old || (self.trouble == Trouble::None && self.data.is_none())
+    }
+
     /// Seconds until it is worth asking again after no answer; `None` when it did answer, or
     /// has not for long enough to leave it to the user.
     pub fn retry(&self) -> Option<u64> {

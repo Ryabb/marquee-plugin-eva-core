@@ -7,10 +7,10 @@ mod api;
 mod artist;
 mod discover;
 mod downloads;
-mod find;
 mod load;
 mod nodes;
 mod requests;
+mod search;
 mod when;
 mod words;
 
@@ -24,28 +24,28 @@ use account::Account;
 use api::{Answer, Session};
 use artist::View;
 use discover::Picks;
-use find::Find;
 use load::Load;
 use nodes::notice;
 use requests::Requests;
+use search::Search;
 use words::{Words, words};
 
 /// How long a page is taken to be still looked at after it was last opened or used, in ms: the
 /// app does not say when it is left.
 const WATCHED: i64 = 10 * 60 * 1000;
 
-/// The pages of plugin.toml.
+/// The pages of plugin.toml, and the plugin's section of the app's Search, which is used as one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Account,
     Discover,
-    Find,
     Requests,
     Downloads,
+    Search,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::Account, Page::Discover, Page::Find, Page::Requests, Page::Downloads];
+    const ALL: [Page; 5] = [Page::Account, Page::Discover, Page::Requests, Page::Downloads, Page::Search];
 
     fn id(self) -> &'static str {
         match self {
@@ -53,7 +53,7 @@ impl Page {
             Page::Discover => "discover",
             Page::Requests => "requests",
             Page::Downloads => "downloads",
-            Page::Find => "find",
+            Page::Search => plugin_api::SEARCH,
         }
     }
 
@@ -79,7 +79,7 @@ enum Job {
     Discover,
     /// New picks.
     Refresh,
-    Find(String),
+    Search(String),
     Artist(String),
     /// A release of an artist's, or everything.
     Get { artist: String, release: Option<String> },
@@ -113,7 +113,7 @@ struct Eva {
     requests: Requests,
     downloads: Load<downloads::List>,
     picks: Load<Picks>,
-    find: Find,
+    search: Search,
     /// The artist open in a page's place.
     views: BTreeMap<Page, View>,
     /// The page last opened, and when it was last opened or used.
@@ -169,14 +169,18 @@ impl Eva {
         let w = self.words();
         let nodes = match page {
             Page::Account => self.account_page(),
+            Page::Search => self.search_section(),
             _ if self.session.is_none() => vec![notice(w.signed_out, w.signed_out_text, Tone::Plain, None)],
             Page::Requests => self.requests_page(),
             Page::Downloads => self.downloads_page(),
-            Page::Find => self.find_page(),
             Page::Discover => self.discover_page(),
         };
-        if self.shown.get(&page) != Some(&nodes) {
-            self.out.push(show_page(page.id(), nodes.clone()));
+        // Nothing shown yet is the same as an empty section of Search.
+        if self.shown.get(&page).map_or(&[][..], Vec::as_slice) != nodes {
+            self.out.push(match page {
+                Page::Search => Action::ShowSearch { query: self.search.query.clone(), children: nodes.clone() },
+                _ => show_page(page.id(), nodes.clone()),
+            });
             self.shown.insert(page, nodes);
         }
     }
@@ -192,7 +196,7 @@ impl Eva {
             _ if self.session.is_none() => {}
             Page::Requests => self.requests_opened(),
             Page::Downloads => self.downloads_opened(),
-            Page::Find => self.find_opened(),
+            Page::Search => self.search_opened(),
             Page::Discover => self.discover_opened(),
         }
         self.show(page);
@@ -222,7 +226,7 @@ impl Eva {
                 let view = &self.views[&page];
                 view.load.retry().or((view.moving() && watched).then_some(10))
             }
-            Some(Page::Find) => self.find.load.retry(),
+            Some(Page::Search) => self.search.load.retry(),
             Some(Page::Discover) => self.picks.retry().or((self.picks.building() && watched).then_some(3)),
             None => None,
         };
@@ -238,7 +242,7 @@ impl Eva {
             Page::Account => self.account_pressed(id),
             Page::Requests => self.requests_pressed(id),
             Page::Downloads => self.downloads_pressed(id),
-            Page::Find => self.find_pressed(id),
+            Page::Search => self.search_pressed(id),
             Page::Discover => self.discover_pressed(id),
         }
         self.show(page);
@@ -248,8 +252,7 @@ impl Eva {
         match page {
             Page::Account => self.account_submitted(id, value),
             Page::Requests => self.requests_submitted(id, value),
-            Page::Downloads | Page::Discover => {}
-            Page::Find => self.find_submitted(id, value),
+            Page::Discover | Page::Downloads | Page::Search => {}
         }
         self.show(page);
     }
@@ -274,7 +277,7 @@ impl Eva {
             Job::SearchAgain(_) => self.search_again_answered(answer),
             Job::Discover => self.picks.answered(answer, w),
             Job::Refresh => self.refresh_answered(answer),
-            Job::Find(query) => self.find_answered(&query, answer),
+            Job::Search(query) => self.search_answered(&query, answer),
             Job::Artist(mbid) => self.artist_answered(&mbid, answer),
             Job::Get { artist, release } => self.get_answered(&artist, release, answer),
         }
@@ -320,14 +323,14 @@ impl Eva {
         self.requests = Requests::default();
         self.downloads = Load::default();
         self.picks = Load::default();
-        self.find = Find::default();
+        self.search.load = Load::default();
         self.views.clear();
     }
 }
 
 impl Plugin for Eva {
     fn event(&mut self, event: Event) -> Vec<Action> {
-        let paced = matches!(event, Event::PageOpened { .. } | Event::Pressed { .. } | Event::Submitted { .. } | Event::HttpDone { .. });
+        let paced = matches!(event, Event::PageOpened { .. } | Event::Pressed { .. } | Event::Submitted { .. } | Event::Searched { .. } | Event::HttpDone { .. });
         match event {
             Event::Started { .. } => self.show_all(),
             Event::LanguageChanged { language } => {
@@ -352,6 +355,12 @@ impl Plugin for Eva {
                     self.used(p);
                     self.submitted(p, &id, value.trim());
                 }
+            }
+            Event::Searched { query } => {
+                // The app has taken the section away with the search it was for.
+                self.shown.insert(Page::Search, vec![]);
+                self.used(Page::Search);
+                self.searched(query);
             }
             Event::Timer { .. } => {
                 if let Some(p) = self.open {

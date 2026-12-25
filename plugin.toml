@@ -10,6 +10,8 @@ description = "Ask eva-core for music your server lacks, follow its downloads, a
 # The server you are signed in to, which has to be eva-core's own address, and where Deezer
 # keeps the artist pictures eva-core points to.
 network = ["$server", "cdn-images.dzcdn.net"]
+# What is searched for, to add the artists beyond the library under Search's results.
+search = true
 
 [[pages]]
 id = "account"
@@ -20,11 +22,6 @@ icon = "link"
 id = "discover"
 title = "Discover"
 icon = "sparkle"
-
-[[pages]]
-id = "find"
-title = "Find artists"
-icon = "search"
 
 [[pages]]
 id = "requests"

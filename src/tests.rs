@@ -15,6 +15,7 @@ struct App {
     pages: BTreeMap<String, Vec<Node>>,
     out: Vec<HttpRequest>,
     said: Vec<String>,
+    query: String,
     /// When it asked to be woken, in seconds.
     timer: Option<u64>,
 }
@@ -42,6 +43,11 @@ impl App {
                     drawable(&mut children);
                     self.pages.insert(page, children);
                 }
+                Action::ShowSearch { query, mut children } => {
+                    assert_eq!(query, self.query, "the app drops one for another search");
+                    drawable(&mut children);
+                    self.pages.insert("$search".into(), children);
+                }
                 Action::Notify { text } => self.said.push(text),
                 Action::SetTimer { after, .. } => self.timer = Some(after / 1000),
                 Action::CancelTimer { .. } => self.timer = None,
@@ -56,6 +62,13 @@ impl App {
 
     fn open(&mut self, page: &str) {
         self.send(Event::PageOpened { page: page.into() });
+    }
+
+    /// The app takes the section away with each new search.
+    fn search(&mut self, query: &str) {
+        self.query = query.into();
+        self.pages.insert("$search".into(), vec![]);
+        self.send(Event::Searched { query: query.into() });
     }
 
     fn press(&mut self, page: &str, id: &str) {
@@ -335,15 +348,14 @@ fn downloads_are_read_again_only_while_there_is_something_to_see() {
     assert!(app.shows("downloads", "no Lidarr") && app.timer.is_none());
 }
 
-/// The Find page with an artist open on it.
+/// The section of Search with an artist open in it.
 fn artist(admin: bool, requests: Value) -> App {
     let mut app = App::signed_in();
-    app.open("find");
-    app.enter("find", "query", "mara & co");
+    app.search("mara & co");
     let hit = json!({"mbid": "a1", "name": "Mara Lind", "type": "Person", "area": "Sweden", "disambiguation": "", "image_url": "https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg", "navidrome_id": null});
     let far = json!({"mbid": "a2", "name": "Low Tide Choir", "image_url": "https://img.example.com/2.jpg", "navidrome_id": "n2"});
     app.answer("/catalog/search?q=mara%20%26%20co", 200, json!({"artists": [hit, far]}));
-    app.press("find", "artist:a1");
+    app.press("$search", "artist:a1");
     app.answer("/requests", 200, json!({"admin": admin, "lidarr": true, "requests": requests}));
     app
 }
@@ -357,38 +369,63 @@ fn releases(list: Value) -> Value {
 }
 
 #[test]
-fn found_artists_show_pictures_only_from_the_host_that_was_allowed() {
+fn a_search_adds_the_artists_beyond_the_library() {
     let mut app = App::signed_in();
-    app.open("find");
-    app.enter("find", "query", "x");
-    let hit = |url: &str| json!({"mbid": "a1", "name": "Mara Lind", "area": "Sweden", "type": "Person", "image_url": url});
-    app.answer("/catalog/search?q=x", 200, json!({"artists": [hit("https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg"), hit("https://img.example.com/2.jpg")]}));
-    assert!(app.shows("find", "/x/500x500-000000") && !app.shows("find", "img.example.com") && app.shows("find", "Person · Sweden"));
-    app.enter("find", "query", "nobody");
-    app.answer("/catalog/search?q=nobody", 200, json!({"artists": []}));
-    assert!(app.shows("find", "No artist named nobody"));
+    app.search("x");
+    let hit = |mbid: &str, url: &str, owned: Value| json!({"mbid": mbid, "name": "Mara Lind", "area": "Sweden", "type": "Person", "image_url": url, "navidrome_id": owned});
+    let ours = hit("a3", "", json!("n3"));
+    app.answer("/catalog/search?q=x", 200, json!({"artists": [hit("a1", "https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg", Value::Null), hit("a2", "https://img.example.com/2.jpg", Value::Null), ours.clone()]}));
+    assert!(app.shows("$search", "Artists beyond your library") && app.shows("$search", "Person · Sweden") && !app.shows("$search", "artist:a3"));
+    assert!(app.shows("$search", "/x/500x500-000000") && !app.shows("$search", "img.example.com"), "pictures only from the host that was allowed");
+    app.search("y");
+    app.answer("/catalog/search?q=y", 200, json!({"artists": [ours]}));
+    assert!(app.pages["$search"].is_empty());
+    app.search("");
+    assert!(app.out.is_empty() && app.pages["$search"].is_empty());
+}
+
+#[test]
+fn an_answer_to_an_earlier_search_is_left_unread() {
+    let mut app = App::signed_in();
+    app.search("mar");
+    app.search("mara");
+    app.answer("/catalog/search?q=mar", 200, json!({"artists": [{"mbid": "a9", "name": "Marrow"}]}));
+    assert!(app.pages["$search"].is_empty());
+    app.away("/catalog/search?q=mara");
+    assert!(app.shows("$search", "is not answering") && app.timer == Some(2));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/search?q=mara", 404, json!({"error": "not found"}));
+    assert!(app.pages["$search"].is_empty(), "an older eva-core has nothing to add");
+}
+
+#[test]
+fn a_search_goes_nowhere_without_a_session() {
+    let mut app = App::new();
+    app.server(Some(SERVER));
+    app.search("mara");
+    assert!(app.out.is_empty() && app.pages["$search"].is_empty());
 }
 
 #[test]
 fn an_admin_gets_a_release_and_sees_it_come() {
     let mut app = artist(true, json!([]));
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", Value::Null), release("r2", "Glass Rooms", "EP", json!("library"))])));
-    assert!(app.shows("find", "Person · Sweden · 1984") && app.shows("find", "In your library") && !app.shows("find", "get:r2"));
-    app.press("find", "get:r1");
+    assert!(app.shows("$search", "Person · Sweden · 1984") && app.shows("$search", "In your library") && !app.shows("$search", "get:r2"));
+    app.press("$search", "get:r1");
     let asked = app.answer("/catalog/artists/a1/fetch", 202, json!({"status": "sent"}));
     assert_eq!(serde_json::from_str::<Value>(asked.body.as_deref().unwrap()).unwrap(), json!({"name": "Mara Lind", "release_group_mbid": "r1"}));
-    assert!(app.shows("find", "\"Sent\"") && !app.shows("find", "get:r1"));
+    assert!(app.shows("$search", "\"Sent\"") && !app.shows("$search", "get:r1"));
     assert_eq!((app.said.clone(), app.timer), (vec!["Sent to Lidarr".to_string()], Some(10)));
     app.send(Event::Timer { id: "look".into() });
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("downloading"))])));
-    assert!(app.shows("find", "2010 · 50%"));
+    assert!(app.shows("$search", "2010 · 50%"));
     app.answer("/requests", 200, json!({"admin": true, "lidarr": true, "requests": []}));
     app.send(Event::Timer { id: "look".into() });
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("library"))])));
     assert!(app.out.is_empty(), "only the artist is read again: {:?}", app.out);
     assert_eq!(app.timer, None);
-    app.press("find", "back");
-    assert!(app.shows("find", "artist:a1"));
+    app.press("$search", "back");
+    assert!(app.shows("$search", "artist:a1"));
 }
 
 #[test]
@@ -396,11 +433,11 @@ fn anyone_else_requests_and_can_take_it_back() {
     let own = json!([request(4, Some("Slow Weather"), "pending", json!({}))]);
     let mut app = artist(false, own);
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", Value::Null), release("r2", "Glass Rooms", "Album", json!("unmonitored"))])));
-    assert!(app.shows("find", "withdraw:4") && app.shows("find", "\"Request\""));
-    app.press("find", "get:r2");
+    assert!(app.shows("$search", "withdraw:4") && app.shows("$search", "\"Request\""));
+    app.press("$search", "get:r2");
     app.answer("/catalog/artists/a1/fetch", 400, json!({"error": "bad request: turned down lately, try in 12 days"}));
     assert_eq!(app.said, ["turned down lately, try in 12 days"]);
-    app.press("find", "withdraw:4");
+    app.press("$search", "withdraw:4");
     app.answer("/requests/4", 204, json!(null));
 }
 
@@ -409,15 +446,15 @@ fn everything_is_asked_for_only_after_a_second_press() {
     let mut app = artist(true, json!([]));
     let many = (0..60).map(|i| release(&format!("r{i}"), "One", "Single", Value::Null)).collect::<Vec<_>>();
     app.answer("/catalog/artists/a1", 200, releases(json!(many)));
-    assert_eq!(app.json("find").matches("get:r").count(), artist::SHOWN);
-    app.press("find", "show-all");
-    assert_eq!(app.json("find").matches("get:r").count(), 60);
-    app.press("find", "all");
-    assert!(app.out.is_empty() && app.shows("find", "all 60 releases"));
-    app.press("find", "all-yes");
+    assert_eq!(app.json("$search").matches("get:r").count(), artist::SHOWN);
+    app.press("$search", "show-all");
+    assert_eq!(app.json("$search").matches("get:r").count(), 60);
+    app.press("$search", "all");
+    assert!(app.out.is_empty() && app.shows("$search", "all 60 releases"));
+    app.press("$search", "all-yes");
     let asked = app.answer("/catalog/artists/a1/fetch", 202, json!({"status": "sent"}));
     assert!(asked.body.unwrap().contains("\"whole_discography\":true"));
-    assert!(app.shows("find", "Everything was sent to Lidarr") && !app.shows("find", "get:r"));
+    assert!(app.shows("$search", "Everything was sent to Lidarr") && !app.shows("$search", "get:r"));
 }
 
 fn picks(state: &str, items: Value) -> Value {
@@ -473,8 +510,9 @@ fn a_first_build_is_busy_until_there_are_picks() {
 fn every_page_of_the_manifest_is_shown_from_the_start() {
     let manifest = include_str!("../plugin.toml");
     let app = App::new();
-    for page in Page::ALL {
+    assert!(!app.pages.contains_key("$search"), "nothing is searched for");
+    for page in Page::ALL.into_iter().filter(|&p| p != Page::Search) {
         assert!(manifest.contains(&format!("id = \"{}\"", page.id())) && app.pages.contains_key(page.id()), "{page:?}");
     }
-    assert_eq!(manifest.matches("[[pages]]").count(), Page::ALL.len());
+    assert_eq!(manifest.matches("[[pages]]").count(), Page::ALL.len() - 1);
 }

@@ -11,7 +11,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "marquee-plugin"
 version = "0.1.0"
-source = "git+https://github.com/Ryabb/MarqueePlayer?rev=82d7a814cffa7c07bca243ceec017d110da0cad7#82d7a814cffa7c07bca243ceec017d110da0cad7"
+source = "git+https://github.com/Ryabb/MarqueePlayer?rev=8430f21c66654d576b37ef4ccb928987e109fcfb#8430f21c66654d576b37ef4ccb928987e109fcfb"
 dependencies = [
  "plugin-api",
  "serde_json",
@@ -36,7 +36,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "plugin-api"
 version = "0.1.0"
-source = "git+https://github.com/Ryabb/MarqueePlayer?rev=82d7a814cffa7c07bca243ceec017d110da0cad7#82d7a814cffa7c07bca243ceec017d110da0cad7"
+source = "git+https://github.com/Ryabb/MarqueePlayer?rev=8430f21c66654d576b37ef4ccb928987e109fcfb#8430f21c66654d576b37ef4ccb928987e109fcfb"
 dependencies = [
  "serde",
  "serde_json",

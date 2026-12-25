@@ -98,11 +98,8 @@ words! {
     search_again: "Search again",
     search_started: "Lidarr is searching again",
     // Artists
-    find: "Find an artist",
-    find_hint: "Type a name, then press Enter",
-    finding: "Looking for {}",
-    none_found: "No artist named {}",
-    back_to_search: "Back to the search",
+    beyond: "Artists beyond your library",
+    back_to_search: "Back to the artists found",
     loading_artist: "Loading {}",
     in_library: "In your library",
     partly_here: "Partly here",
