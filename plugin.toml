@@ -1,7 +1,7 @@
 [plugin]
 id = "eva-core"
 name = "eva-core"
-version = "0.1.0"
+version = "0.1.1"
 api = 1
 author = "Ryabb"
 description = "Ask eva-core for music your server lacks, follow its downloads, and see what it picks for you."
