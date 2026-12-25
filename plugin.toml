@@ -1,0 +1,16 @@
+[plugin]
+id = "eva-core"
+name = "eva-core"
+version = "0.1.0"
+api = 1
+author = "Ryabb"
+description = "Ask eva-core for music your server lacks, follow its downloads, and see what it picks for you."
+
+[permissions]
+# The server you are signed in to, which has to be eva-core's own address.
+network = ["$server"]
+
+[[pages]]
+id = "account"
+title = "eva-core"
+icon = "link"

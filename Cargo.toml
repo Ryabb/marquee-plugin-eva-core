@@ -1,0 +1,24 @@
+[package]
+name = "marquee-plugin-eva-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "A Marquee Player plugin for eva-core: ask for music your server lacks, follow its downloads, and see what it picks for you"
+repository = "https://github.com/Ryabb/marquee-plugin-eva-core"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+marquee-plugin = { git = "https://github.com/Ryabb/MarqueePlayer", rev = "82d7a814cffa7c07bca243ceec017d110da0cad7" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# A small module: optimized for size, one unit, and a panic stops the module at once.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
