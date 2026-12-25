@@ -100,7 +100,8 @@ words! {
     search_again: "Search again",
     search_started: "Lidarr is searching again",
     // Artists
-    beyond: "Artists beyond your library",
+    artists: "Artists on eva-core",
+    artists_note: "Open one to see what is missing from your library.",
     back_to_search: "Back to the artists found",
     loading_artist: "Loading {}",
     in_library: "In your library",

@@ -1,4 +1,5 @@
-//! The plugin's section of the app's Search: artists beyond the library, to open and ask for.
+//! The plugin's section of the app's Search: artists in the library or not, to open and ask for
+//! what is missing of theirs.
 
 use marquee_plugin::HttpMethod;
 use marquee_plugin::ui::{Body, Node};
@@ -7,6 +8,7 @@ use serde::Deserialize;
 use crate::api::Answer;
 use crate::load::Load;
 use crate::nodes::{artist_tile, node, section};
+use crate::words::Words;
 use crate::{Eva, Job, Page};
 
 /// `GET /catalog/search`.
@@ -26,13 +28,14 @@ struct Hit {
     area: Option<String>,
     disambiguation: Option<String>,
     image_url: Option<String>,
-    /// The library has the artist, and so the app's own results do.
+    /// The library has the artist, though maybe not all of their releases.
     navidrome_id: Option<String>,
 }
 
 impl Hit {
-    fn about(&self) -> String {
+    fn about(&self, w: &Words) -> String {
         match &self.disambiguation {
+            _ if self.navidrome_id.is_some() => w.in_library.into(),
             Some(about) if !about.is_empty() => about.clone(),
             _ => [&self.kind, &self.area].into_iter().flatten().cloned().collect::<Vec<_>>().join(" · "),
         }
@@ -47,17 +50,17 @@ pub struct Search {
 }
 
 impl Eva {
-    /// Nothing at all while there is nothing to add to the library's own results.
+    /// Nothing at all while eva-core knows of no such artist.
     pub fn search_section(&self) -> Vec<Node> {
         let w = self.words();
         if let Some(view) = self.views.get(&Page::Search) {
             return self.artist_page(view, w.back_to_search);
         }
-        let beyond = |f: &Found| f.artists.iter().filter(|h| h.navidrome_id.is_none()).map(|h| artist_tile(&h.mbid, &h.name, h.about(), h.image_url.as_deref())).collect::<Vec<_>>();
-        if self.session.is_none() || self.search.query.is_empty() || self.search.load.nothing_to_say() || self.search.load.data.as_ref().is_some_and(|f| beyond(f).is_empty()) {
+        if self.session.is_none() || self.search.query.is_empty() || self.search.load.nothing_to_say() || self.search.load.data.as_ref().is_some_and(|f| f.artists.is_empty()) {
             return vec![];
         }
-        vec![section(w.beyond, "", self.search.load.page(w, "", |f| vec![node(Body::Tiles { tiles: beyond(f) })]))]
+        let tiles = |f: &Found| f.artists.iter().map(|h| artist_tile(&h.mbid, &h.name, h.about(w), h.image_url.as_deref())).collect();
+        vec![section(w.artists, w.artists_note, self.search.load.page(w, "", |f| vec![node(Body::Tiles { tiles: tiles(f) })]))]
     }
 
     /// Something else is searched for, or nothing any more.

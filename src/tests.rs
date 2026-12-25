@@ -369,16 +369,16 @@ fn releases(list: Value) -> Value {
 }
 
 #[test]
-fn a_search_adds_the_artists_beyond_the_library() {
+fn a_search_adds_artists_in_the_library_or_not() {
     let mut app = App::signed_in();
     app.search("x");
     let hit = |mbid: &str, url: &str, owned: Value| json!({"mbid": mbid, "name": "Mara Lind", "area": "Sweden", "type": "Person", "image_url": url, "navidrome_id": owned});
     let ours = hit("a3", "", json!("n3"));
-    app.answer("/catalog/search?q=x", 200, json!({"artists": [hit("a1", "https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg", Value::Null), hit("a2", "https://img.example.com/2.jpg", Value::Null), ours.clone()]}));
-    assert!(app.shows("$search", "Artists beyond your library") && app.shows("$search", "Person · Sweden") && !app.shows("$search", "artist:a3"));
+    app.answer("/catalog/search?q=x", 200, json!({"artists": [hit("a1", "https://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg", Value::Null), hit("a2", "https://img.example.com/2.jpg", Value::Null), ours]}));
+    assert!(app.shows("$search", "Artists on eva-core") && app.shows("$search", "Person · Sweden") && app.shows("$search", "artist:a3") && app.shows("$search", "In your library"));
     assert!(app.shows("$search", "/x/500x500-000000") && !app.shows("$search", "img.example.com"), "pictures only from the host that was allowed");
     app.search("y");
-    app.answer("/catalog/search?q=y", 200, json!({"artists": [ours]}));
+    app.answer("/catalog/search?q=y", 200, json!({"artists": []}));
     assert!(app.pages["$search"].is_empty());
     app.search("");
     assert!(app.out.is_empty() && app.pages["$search"].is_empty());

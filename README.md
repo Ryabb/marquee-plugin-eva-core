@@ -5,7 +5,7 @@ into the app. eva-core is a server that runs beside Navidrome: it finds music yo
 lacks, gets it through Lidarr, and picks artists for you.
 
 - **Discover**: the artists eva-core picks for you, and why. Open one to see its releases.
-- **Search**: artists beyond your library, under the app's own results.
+- **Search**: artists in your library or not, under the app's own results.
 - **An artist's releases**: what is here, what is on its way and what is missing. Ask for one
   release or all of them: an admin's go to Lidarr at once, anyone else's wait for an admin.
 - **Requests**: what you asked for and what became of it, to withdraw while it waits. An admin
@@ -45,7 +45,7 @@ lacks, gets it through Lidarr, and picks artists for you.
 | --- | --- |
 | The server you are signed in to | It is where eva-core is; everything the plugin does goes there |
 | `cdn-images.dzcdn.net` | The artist pictures, which eva-core points to at Deezer. The app fetches them, so Deezer sees your address and which pictures were asked for |
-| What you search for | To look the name up beyond your library. It is sent to eva-core, which asks MusicBrainz |
+| What you search for | To look the name up beyond your library's own. It is sent to eva-core, which asks MusicBrainz |
 
 Your password is sent to eva-core once, to sign in, and is not kept. What is kept is the
 session eva-core gives, in the plugin's storage: a plain file in Marquee Player's data folder,
@@ -62,6 +62,7 @@ minutes after you last used it; a page of downloads goes on once a minute until 
 | This server is not eva-core | Sign out in Settings > Library and sign in at eva-core's address |
 | eva-core is not set up yet | Finish its setup in its web page |
 | eva-core is not answering | It may be restarting after an update; the page tries again by itself for about a minute |
+| A service eva-core asks is busy | Often MusicBrainz, after a few lookups in a row; the page tries again by itself for about two minutes |
 | This eva-core is too old for this | Update eva-core |
 | This eva-core has no Lidarr | An admin connects one in eva-core's settings |
 | Held back, on a download | Import it in eva-core's web page: the plugin cannot |
