@@ -96,6 +96,7 @@ words! {
     needs_a_look: "Needs a look",
     minutes_left: "{} min left",
     import_there: "import it in eva-core's web page",
+    import_unchecked: "eva-core may import it by itself in a minute; if not, do so in its web page",
     searched: "last searched {}",
     search_again: "Search again",
     search_started: "Lidarr is searching again",

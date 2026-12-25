@@ -220,7 +220,7 @@ impl Eva {
                 (true, true) => Some(5),
                 // Slowly on, so a page left open is not far behind, until nothing moves.
                 (true, false) => Some(60),
-                (false, true) if self.downloads.searching() => Some(30),
+                (false, true) if self.downloads.expecting() => Some(30),
                 _ => None,
             }),
             Some(page) if self.views.contains_key(&page) => {

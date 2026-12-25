@@ -12,6 +12,9 @@ use crate::when::{ago, seconds};
 use crate::words::{Words, fill};
 use crate::{Eva, Job};
 
+/// How eva-core's note on a download starts once it has sent the import to Lidarr.
+const SENT_ON: &str = "Import sent";
+
 /// `GET /downloads`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -47,11 +50,23 @@ pub struct Download {
 impl Download {
     /// On its way with nothing for anyone to do.
     fn moving(&self) -> bool {
-        matches!(self.state.as_str(), "queued" | "downloading" | "importing")
+        matches!(self.state.as_str(), "queued" | "downloading" | "importing") || self.sent_on()
+    }
+
+    /// Lidarr held it back, and eva-core has told it to import it all the same.
+    fn sent_on(&self) -> bool {
+        self.state == "import" && self.import_note.as_deref().is_some_and(|n| n.starts_with(SENT_ON))
+    }
+
+    /// Lidarr held it back, and eva-core has not looked at it yet, as it does once a minute
+    /// unless that is turned off.
+    fn unchecked(&self) -> bool {
+        self.state == "import" && self.import_note.is_none()
     }
 
     fn status(&self, w: &Words) -> &'static str {
         match self.state.as_str() {
+            "import" if self.sent_on() => w.importing,
             "queued" => w.queued,
             "downloading" => w.downloading,
             "importing" => w.importing,
@@ -81,8 +96,9 @@ impl Load<List> {
         self.data.as_ref().is_some_and(|l| l.active.iter().any(Download::moving))
     }
 
-    pub fn searching(&self) -> bool {
-        self.data.as_ref().is_some_and(|l| !l.waiting.is_empty())
+    /// Something may come of it without anyone, though not at once.
+    pub fn expecting(&self) -> bool {
+        self.data.as_ref().is_some_and(|l| !l.waiting.is_empty() || l.active.iter().any(Download::unchecked))
     }
 }
 
@@ -110,7 +126,11 @@ impl Eva {
                 node(Body::Row { title: d.album.clone(), line, tone, status: status.into(), buttons })
             };
             let held = held.into_iter().map(|d| {
-                let line = [d.artist.as_str(), d.import_note.as_deref().or(d.message.as_deref()).unwrap_or(""), if d.state == "import" { w.import_there } else { "" }];
+                let line = [d.artist.as_str(), d.import_note.as_deref().or(d.message.as_deref()).unwrap_or(""), match d.state.as_str() {
+                    "import" if d.unchecked() => w.import_unchecked,
+                    "import" => w.import_there,
+                    _ => "",
+                }];
                 let line = line.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
                 row(d, line, Tone::Attention, d.status(w), d.state == "failed")
             });

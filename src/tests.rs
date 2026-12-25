@@ -331,6 +331,23 @@ fn downloads_say_how_far_they_are_and_what_waits_for_someone() {
 }
 
 #[test]
+fn a_download_held_back_is_followed_until_eva_core_has_looked_at_it() {
+    let mut app = App::signed_in();
+    app.open("downloads");
+    let held = |note: Value| json!({"available": true, "waiting": [], "not_found": [],
+        "active": [{"album_id": 2, "artist": "Low Tide Choir", "album": "Ebb", "state": "import", "progress": 1.0, "message": "Has missing tracks", "import_note": note, "may_act": true}]});
+    app.answer("/downloads", 200, held(Value::Null));
+    assert!(app.shows("downloads", "Has missing tracks · eva-core may import it by itself") && app.timer == Some(30));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/downloads", 200, held(json!("Import sent to Lidarr. 9 files")));
+    assert!(app.shows("downloads", "On its way") && app.shows("downloads", "\"Importing\"") && !app.shows("downloads", "web page"));
+    assert_eq!(app.timer, Some(5));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/downloads", 200, held(json!("2 of 9 tracks do not match")));
+    assert!(app.shows("downloads", "2 of 9 tracks do not match · import it in") && app.timer.is_none());
+}
+
+#[test]
 fn downloads_are_read_again_only_while_there_is_something_to_see() {
     let mut app = App::signed_in();
     app.open("downloads");
