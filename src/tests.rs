@@ -294,3 +294,43 @@ fn an_older_eva_core_is_said_to_be_too_old() {
     app.answer("/requests", 404, json!({"error": "not found"}));
     assert!(app.shows("requests", "too old") && app.timer.is_none());
 }
+
+#[test]
+fn downloads_say_how_far_they_are_and_what_waits_for_someone() {
+    let mut app = App::signed_in();
+    app.open("downloads");
+    let list = json!({"available": true, "recent": [],
+        "active": [
+            {"album_id": 1, "artist": "Aardvark Quartet", "album": "Harbour Songs", "state": "downloading", "progress": 0.424, "size_bytes": 412000000, "eta": "2999-01-01T00:00:00Z", "client": "SABnzbd", "may_act": true},
+            {"album_id": 2, "artist": "Low Tide Choir", "album": "Ebb", "state": "import", "progress": 1.0, "import_note": "2 of 9 tracks do not match", "may_act": true}],
+        "waiting": [{"album_id": 3, "artist": "Mara Lind", "album": "Glass Rooms", "state": "waiting", "may_act": true}],
+        "not_found": [{"album_id": 4, "artist": "Mara Lind", "album": "Snow Line", "state": "waiting", "searched_at": "2020-01-01T00:00:00Z", "may_act": true},
+            {"album_id": 5, "artist": "Mara Lind", "album": "Slow Weather", "state": "waiting", "searched_at": null, "may_act": false}]});
+    app.answer("/downloads", 200, list.clone());
+    assert!(app.shows("downloads", "Aardvark Quartet · 42% · 412 MB · ") && app.shows("downloads", " min left · SABnzbd"));
+    assert!(app.shows("downloads", "Held back") && app.shows("downloads", "2 of 9 tracks do not match · import it in"));
+    assert!(!app.shows("downloads", "search:3") && !app.shows("downloads", "search:5"), "only what was not found, and is one's own");
+    assert_eq!(app.timer, Some(5));
+    app.press("downloads", "search:4");
+    app.answer_with("/downloads/4/search", 202, &[], "");
+    app.answer("/downloads", 200, list);
+    assert_eq!(app.said, ["Lidarr is searching again"]);
+}
+
+#[test]
+fn downloads_are_read_again_only_while_there_is_something_to_see() {
+    let mut app = App::signed_in();
+    app.open("downloads");
+    let one = |state: &str| json!({"available": true, "active": [{"album": "Ebb", "artist": "Low Tide Choir", "state": state}], "waiting": [], "not_found": []});
+    app.answer("/downloads", 200, one("queued"));
+    app.eva.used -= WATCHED;
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/downloads", 200, one("importing"));
+    assert_eq!(app.timer, Some(60), "slower once the page was left alone");
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/downloads", 200, one("warning"));
+    assert_eq!(app.timer, None);
+    app.open("downloads");
+    app.answer("/downloads", 200, json!({"available": false, "active": [], "waiting": [], "not_found": []}));
+    assert!(app.shows("downloads", "no Lidarr") && app.timer.is_none());
+}

@@ -77,6 +77,26 @@ words! {
     reason_hint: "Type a reason, then press Enter to decline",
     decline_plain: "Decline without a reason",
     decline_not: "Do not decline",
+    // Downloads
+    loading_downloads: "Loading downloads",
+    no_downloads: "No downloads",
+    no_downloads_text: "Music you asked for shows here once Lidarr looks for it.",
+    held: "Waiting for someone",
+    on_its_way: "On its way",
+    searching: "Searching",
+    not_found: "Not found",
+    queued: "Queued",
+    downloading: "Downloading",
+    importing: "Importing",
+    paused: "Paused",
+    held_back: "Held back",
+    download_failed: "Failed",
+    needs_a_look: "Needs a look",
+    minutes_left: "{} min left",
+    import_there: "import it in eva-core's web page",
+    searched: "last searched {}",
+    search_again: "Search again",
+    search_started: "Lidarr is searching again",
 }
 
 /// The words for a language tag (BCP 47). English is all there is so far.

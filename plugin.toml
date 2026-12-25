@@ -19,3 +19,8 @@ icon = "link"
 id = "requests"
 title = "Requests"
 icon = "heart"
+
+[[pages]]
+id = "downloads"
+title = "Downloads"
+icon = "download"

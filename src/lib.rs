@@ -4,6 +4,7 @@
 
 mod account;
 mod api;
+mod downloads;
 mod load;
 mod nodes;
 mod requests;
@@ -18,6 +19,7 @@ use serde_json::Value;
 
 use account::Account;
 use api::{Answer, Session};
+use load::Load;
 use nodes::notice;
 use requests::Requests;
 use words::{Words, words};
@@ -31,15 +33,17 @@ const WATCHED: i64 = 10 * 60 * 1000;
 enum Page {
     Account,
     Requests,
+    Downloads,
 }
 
 impl Page {
-    const ALL: [Page; 2] = [Page::Account, Page::Requests];
+    const ALL: [Page; 3] = [Page::Account, Page::Requests, Page::Downloads];
 
     fn id(self) -> &'static str {
         match self {
             Page::Account => "account",
             Page::Requests => "requests",
+            Page::Downloads => "downloads",
         }
     }
 
@@ -60,6 +64,8 @@ enum Job {
     Withdraw(i64),
     Approve(i64),
     Decline(i64),
+    Downloads,
+    SearchAgain(i64),
 }
 
 /// The server Marquee Player is signed in to, taken to be eva-core until it answers otherwise.
@@ -88,6 +94,7 @@ struct Eva {
     session: Option<Session>,
     account: Account,
     requests: Requests,
+    downloads: Load<downloads::List>,
     /// The page last opened, and when it was last opened or used.
     open: Option<Page>,
     used: i64,
@@ -143,6 +150,7 @@ impl Eva {
             Page::Account => self.account_page(),
             _ if self.session.is_none() => vec![notice(w.signed_out, w.signed_out_text, Tone::Plain, None)],
             Page::Requests => self.requests_page(),
+            Page::Downloads => self.downloads_page(),
         };
         if self.shown.get(&page) != Some(&nodes) {
             self.out.push(show_page(page.id(), nodes.clone()));
@@ -160,6 +168,7 @@ impl Eva {
             Page::Account => self.account_opened(),
             _ if self.session.is_none() => {}
             Page::Requests => self.requests_opened(),
+            Page::Downloads => self.downloads_opened(),
         }
         self.show(page);
     }
@@ -177,6 +186,13 @@ impl Eva {
             Some(Page::Account) => (self.account.away() && watched).then_some(5),
             _ if self.session.is_none() => None,
             Some(Page::Requests) => self.requests.retry().or((self.requests.may_change() && watched).then_some(60)),
+            Some(Page::Downloads) => self.downloads.retry().or(match (self.downloads.moving(), watched) {
+                (true, true) => Some(5),
+                // Slowly on, so a page left open is not far behind, until nothing moves.
+                (true, false) => Some(60),
+                (false, true) if self.downloads.searching() => Some(30),
+                _ => None,
+            }),
             None => None,
         };
         let id = "look".to_string();
@@ -190,6 +206,7 @@ impl Eva {
         match page {
             Page::Account => self.account_pressed(id),
             Page::Requests => self.requests_pressed(id),
+            Page::Downloads => self.downloads_pressed(id),
         }
         self.show(page);
     }
@@ -198,6 +215,7 @@ impl Eva {
         match page {
             Page::Account => self.account_submitted(id, value),
             Page::Requests => self.requests_submitted(id, value),
+            Page::Downloads => {}
         }
         self.show(page);
     }
@@ -218,6 +236,8 @@ impl Eva {
             Job::Withdraw(_) => self.request_changed(answer, w.withdrawn),
             Job::Approve(_) => self.request_changed(answer, w.approve_done),
             Job::Decline(_) => self.request_changed(answer, w.decline_done),
+            Job::Downloads => self.downloads.answered(answer, w),
+            Job::SearchAgain(_) => self.search_again_answered(answer),
         }
         for page in Page::ALL {
             // Shown again, the reason being typed would be gone.
@@ -259,6 +279,7 @@ impl Eva {
         self.session = None;
         self.jobs.clear();
         self.requests = Requests::default();
+        self.downloads = Load::default();
     }
 }
 
