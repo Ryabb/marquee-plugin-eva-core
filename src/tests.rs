@@ -449,6 +449,37 @@ fn an_admin_gets_a_release_and_sees_it_come() {
 }
 
 #[test]
+fn releases_stay_when_musicbrainz_is_too_busy_to_list_them_again() {
+    let mut app = artist(true, json!([]));
+    let mut cut = releases(json!([]));
+    cut["notice"] = json!("MusicBrainz is busy");
+    app.answer("/catalog/artists/a1", 200, cut.clone());
+    assert!(app.shows("$search", "MusicBrainz is busy") && app.timer == Some(5), "asked again by itself");
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", Value::Null)])));
+    assert!(!app.shows("$search", "MusicBrainz is busy") && app.timer.is_none());
+    app.press("$search", "get:r1");
+    app.answer("/catalog/artists/a1/fetch", 202, json!({"status": "sent"}));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/artists/a1", 200, cut);
+    assert!(app.shows("$search", "Slow Weather") && app.shows("$search", "\"Sent\"") && app.shows("$search", "MusicBrainz is busy"));
+    assert_eq!(app.timer, Some(5));
+    app.send(Event::Timer { id: "look".into() });
+    app.away("/catalog/artists/a1");
+    assert!(app.shows("$search", "Slow Weather") && app.shows("$search", "is not answering"));
+}
+
+#[test]
+fn a_release_only_searched_for_is_looked_at_once_a_minute() {
+    let mut app = artist(true, json!([]));
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("searching"))])));
+    assert_eq!(app.timer, Some(60));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("queued"))])));
+    assert_eq!(app.timer, Some(10));
+}
+
+#[test]
 fn anyone_else_requests_and_can_take_it_back() {
     let own = json!([request(4, Some("Slow Weather"), "pending", json!({}))]);
     let mut app = artist(false, own);

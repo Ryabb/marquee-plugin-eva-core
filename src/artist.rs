@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::api::{self, Answer};
 use crate::downloads::percent;
-use crate::load::Load;
+use crate::load::{BUSY_RETRY, Load};
 use crate::nodes::{node, row_button, section, toned};
 use crate::words::{Words, fill};
 use crate::{Eva, Job, Page};
@@ -33,6 +33,13 @@ pub struct Artist {
     pub fetch: Fetch,
     /// What is missing from it, when MusicBrainz was too busy to say.
     pub notice: Option<String>,
+}
+
+impl Artist {
+    /// The releases did not come, which is not to say there are none.
+    fn cut_short(&self) -> bool {
+        self.notice.is_some() && self.releases.is_empty()
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -64,7 +71,11 @@ impl Release {
     }
 
     fn moving(&self) -> bool {
-        matches!(self.state.as_deref(), Some("queued" | "downloading" | "importing" | "searching"))
+        matches!(self.state.as_deref(), Some("queued" | "downloading" | "importing"))
+    }
+
+    fn searched_for(&self) -> bool {
+        self.state.as_deref() == Some("searching")
     }
 
     fn status(&self, w: &Words) -> &'static str {
@@ -98,6 +109,8 @@ pub struct View {
     confirming: bool,
     /// Taken by eva-core and not in Lidarr's answers yet: releases, or "" for all.
     sent: BTreeSet<String>,
+    /// Answers in a row without the releases.
+    cut_short: usize,
 }
 
 impl View {
@@ -109,8 +122,18 @@ impl View {
         self.load.data.as_ref().and_then(|a| a.name.as_deref()).unwrap_or(&self.name)
     }
 
-    pub fn moving(&self) -> bool {
-        !self.sent.is_empty() || self.load.data.as_ref().is_some_and(|a| a.releases.iter().any(Release::moving))
+    /// Seconds until it is worth reading again; `None` when nothing is expected to change.
+    pub fn again(&self, watched: bool) -> Option<u64> {
+        if let Some(i) = self.cut_short.checked_sub(1) {
+            return BUSY_RETRY.get(i).copied();
+        }
+        let any = |is: fn(&Release) -> bool| self.load.data.as_ref().is_some_and(|a| a.releases.iter().any(is));
+        self.load.retry().or(match watched {
+            true if !self.sent.is_empty() || any(Release::moving) => Some(10),
+            // Lidarr may look for a release for months.
+            true if any(Release::searched_for) => Some(60),
+            _ => None,
+        })
     }
 }
 
@@ -260,7 +283,21 @@ impl Eva {
     pub fn artist_answered(&mut self, mbid: &str, answer: Answer) {
         let w = self.words();
         for view in self.views.values_mut().filter(|v| v.mbid == mbid) {
+            let before = view.load.data.take();
             view.load.answered(answer.clone(), w);
+            let cut_short = view.load.data.as_ref().is_some_and(Artist::cut_short);
+            view.cut_short = if cut_short { view.cut_short + 1 } else { 0 };
+            // What was read before stays when nothing came, or nothing but a notice.
+            match before {
+                Some(before) if cut_short && !before.releases.is_empty() => {
+                    let notice = view.load.data.take().and_then(|a| a.notice);
+                    view.load.data = Some(Artist { notice, ..before });
+                }
+                before => view.load.data = view.load.data.take().or(before),
+            }
+            if cut_short {
+                continue;
+            }
             // Lidarr has taken up what was sent once it has a word for it.
             if let Some(a) = &view.load.data {
                 let taken = |r: &Release| r.state.is_some() && !r.missing();

@@ -224,8 +224,7 @@ impl Eva {
                 _ => None,
             }),
             Some(page) if self.views.contains_key(&page) => {
-                let view = &self.views[&page];
-                view.load.retry().or((view.moving() && watched).then_some(10))
+                self.views[&page].again(watched)
             }
             Some(Page::Search) => self.search.load.retry(),
             Some(Page::Discover) => self.picks.retry().or((self.picks.building() && watched).then_some(3)),
