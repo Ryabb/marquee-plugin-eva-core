@@ -62,6 +62,9 @@ pub enum Answer {
     Wait(u64),
     /// Nothing there, or a proxy with nothing behind it: down, or restarting after an update.
     Away,
+    /// 502 with only a failed request of eva-core's own as the reason: a service it asks, often
+    /// MusicBrainz, was busy or did not answer. Worth asking again soon.
+    Busy,
     /// Anything else, with eva-core's reason, which is written to be shown.
     No(String),
 }
@@ -83,8 +86,12 @@ pub fn read(result: HttpResult) -> Answer {
         404 => Answer::Missing,
         409 => Answer::Conflict,
         429 => Answer::Wait(headers.get("retry-after").and_then(|s| s.trim().parse().ok()).unwrap_or(60)),
-        // eva-core answers 502 itself, with a reason, when Lidarr or Navidrome fails.
-        502..=504 => reason().map_or(Answer::Away, Answer::No),
+        // eva-core answers 502 itself, with a reason, when a service it asks fails.
+        502..=504 => match reason() {
+            None => Answer::Away,
+            Some(why) if why.starts_with("upstream: ") => Answer::Busy,
+            Some(why) => Answer::No(why),
+        },
         _ => Answer::No(reason().unwrap_or_else(|| format!("HTTP {status}"))),
     }
 }

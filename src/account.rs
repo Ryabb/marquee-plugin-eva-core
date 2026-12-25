@@ -169,6 +169,7 @@ impl Eva {
                 return;
             }
             Answer::Away => format!("{}. {}", w.away, w.away_text),
+            Answer::Busy => format!("{}. {}", w.busy, w.busy_text),
             Answer::Missing => w.odd_answer.into(),
             Answer::No(why) => why,
         };

@@ -38,6 +38,8 @@ words! {
     // Any page
     away: "eva-core is not answering",
     away_text: "It may be restarting after an update.",
+    busy: "A service eva-core asks is busy",
+    busy_text: "It is often MusicBrainz, which limits how much it is asked.",
     odd_answer: "eva-core's answer could not be read.",
     retry: "Try again",
     failed: "That did not work",

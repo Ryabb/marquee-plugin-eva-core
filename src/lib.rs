@@ -159,6 +159,7 @@ impl Eva {
         self.notify(match answer {
             Answer::Good { .. } => done.to_string(),
             Answer::Away => format!("{}. {}", w.away, w.away_text),
+            Answer::Busy => format!("{}. {}", w.busy, w.busy_text),
             Answer::Missing => w.gone.into(),
             Answer::No(why) => why,
             _ => w.failed.into(),

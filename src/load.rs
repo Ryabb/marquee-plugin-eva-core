@@ -9,12 +9,16 @@ use crate::words::{Words, fill};
 
 /// Seconds before each further try while eva-core does not answer: an update takes a few.
 const RETRY: [u64; 5] = [2, 4, 8, 15, 30];
+/// The same while a service it asks is busy: it has tried three times itself by then, and asking
+/// sooner keeps the service busy.
+pub const BUSY_RETRY: [u64; 4] = [5, 15, 30, 60];
 
 #[derive(Debug, Default, PartialEq)]
 enum Trouble {
     #[default]
     None,
     Away,
+    Busy,
     /// 404 on the whole route: an eva-core from before it.
     Old,
     Said(String),
@@ -37,7 +41,7 @@ impl<T> Default for Load<T> {
 
 impl<T: DeserializeOwned> Load<T> {
     pub fn answered(&mut self, answer: Answer, w: &Words) {
-        self.missed = if answer == Answer::Away { self.missed + 1 } else { 0 };
+        self.missed = if matches!(answer, Answer::Away | Answer::Busy) { self.missed + 1 } else { 0 };
         self.trouble = match answer {
             Answer::Good { body, .. } => match api::parse(&body) {
                 Some(data) => {
@@ -47,6 +51,7 @@ impl<T: DeserializeOwned> Load<T> {
                 None => Trouble::Said(w.odd_answer.into()),
             },
             Answer::Away => Trouble::Away,
+            Answer::Busy => Trouble::Busy,
             Answer::Missing => Trouble::Old,
             Answer::Wait(seconds) => Trouble::Said(fill(w.too_many, seconds)),
             Answer::No(why) => Trouble::Said(why),
@@ -64,7 +69,8 @@ impl<T: DeserializeOwned> Load<T> {
     /// Seconds until it is worth asking again after no answer; `None` when it did answer, or
     /// has not for long enough to leave it to the user.
     pub fn retry(&self) -> Option<u64> {
-        RETRY.get(self.missed.checked_sub(1)?).copied()
+        let waits = if self.trouble == Trouble::Busy { &BUSY_RETRY[..] } else { &RETRY[..] };
+        waits.get(self.missed.checked_sub(1)?).copied()
     }
 
     /// The page: what `show` makes of the data, with what is wrong over it; or, with none yet,
@@ -76,8 +82,10 @@ impl<T: DeserializeOwned> Load<T> {
             (Trouble::None, Some(data)) => show(data),
             (Trouble::None, None) => vec![busy(loading)],
             (Trouble::Away, None) => vec![notice(w.away, w.away_text, Tone::Attention, retry())],
+            (Trouble::Busy, None) => vec![notice(w.busy, w.busy_text, Tone::Attention, retry())],
             (Trouble::Said(why), None) => vec![notice(w.failed, why, Tone::Attention, retry())],
             (Trouble::Away, Some(data)) => over(format!("{}. {}", w.away, w.away_text), show(data)),
+            (Trouble::Busy, Some(data)) => over(format!("{}. {}", w.busy, w.busy_text), show(data)),
             (Trouble::Said(why), Some(data)) => over(why.clone(), show(data)),
         }
     }

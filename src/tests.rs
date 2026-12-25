@@ -385,6 +385,26 @@ fn a_search_adds_the_artists_beyond_the_library() {
 }
 
 #[test]
+fn a_busy_musicbrainz_is_asked_again_in_a_while_and_not_forever() {
+    let mut app = App::signed_in();
+    app.search("mara");
+    let busy = json!({"error": "upstream: HTTP status server error (503 Service Unavailable)"});
+    for wait in [Some(5), Some(15), Some(30), Some(60), None] {
+        app.answer("/catalog/search?q=mara", 502, busy.clone());
+        assert!(app.shows("$search", "is busy") && app.shows("$search", "retry") && !app.shows("$search", "503"));
+        assert_eq!(app.timer, wait);
+        app.send(Event::Timer { id: "look".into() });
+        if wait.is_none() {
+            app.out.clear();
+        }
+    }
+    // A reason of eva-core's own is shown as it is, and not tried again.
+    app.search("lind");
+    app.answer("/catalog/search?q=lind", 502, json!({"error": "Lidarr wants another key"}));
+    assert!(app.shows("$search", "Lidarr wants another key") && app.timer.is_none());
+}
+
+#[test]
 fn an_answer_to_an_earlier_search_is_left_unread() {
     let mut app = App::signed_in();
     app.search("mar");
