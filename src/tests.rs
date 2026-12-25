@@ -15,6 +15,8 @@ struct App {
     pages: BTreeMap<String, Vec<Node>>,
     out: Vec<HttpRequest>,
     said: Vec<String>,
+    /// When it asked to be woken, in seconds.
+    timer: Option<u64>,
 }
 
 impl App {
@@ -41,6 +43,8 @@ impl App {
                     self.pages.insert(page, children);
                 }
                 Action::Notify { text } => self.said.push(text),
+                Action::SetTimer { after, .. } => self.timer = Some(after / 1000),
+                Action::CancelTimer { .. } => self.timer = None,
                 _ => {}
             }
         }
@@ -123,6 +127,7 @@ fn a_sign_in_keeps_the_cookie_and_never_the_password() {
     app.enter("account", "password", "hunter2");
     let set = [("set-cookie", "eva_session=c0ffee; HttpOnly; Path=/")];
     let asked = app.answer_with("/auth/login", 200, &set, r#"{"user_id":"u1","username":"sam","is_admin":true}"#);
+    app.answer("/requests", 200, json!({"admin": true, "lidarr": true, "requests": []}));
     assert_eq!(serde_json::from_str::<Value>(asked.body.as_deref().unwrap()).unwrap(), json!({"username": "sam", "password": "hunter2"}));
     assert!(app.shows("account", "Signed in as sam") && app.shows("account", "Admin"));
     let kept = storage::get("session").unwrap();
@@ -172,6 +177,7 @@ fn a_session_stays_with_its_server() {
     assert_eq!(app.answer("/setup/status", 200, status()).headers["Cookie"], "eva_session=c1");
     assert!(app.shows("account", "Signed in as sam"));
     app.server(Some("http://other.example"));
+    assert!(app.shows("requests", "Not signed in"));
     assert_eq!((app.eva.session.is_none(), storage::get("session")), (true, None));
 }
 
@@ -184,4 +190,107 @@ fn signing_out_ends_the_session_there_and_here() {
     assert_eq!(app.answer("/auth/logout", 200, json!({})).headers["Cookie"], "eva_session=c1");
     assert_eq!(storage::get("session"), None);
     assert!(app.shows("account", "Password for sam"));
+}
+
+fn request(id: i64, title: Option<&str>, status: &str, more: Value) -> Value {
+    let now = marquee_plugin::now() / 1000;
+    let mut r = json!({"id": id, "artist_mbid": "a1", "artist_name": "Mara Lind", "release_mbid": title.map(|_| "r1"), "release_title": title, "type": title.map(|_| "Album"),
+        "year": title.map(|_| 2010), "image": null, "status": status, "created_at": now - 7200, "answered_at": null, "reason": null, "ask_again_at": null});
+    r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    r
+}
+
+#[test]
+fn own_requests_show_what_became_of_them_and_can_be_withdrawn() {
+    let mut app = App::signed_in();
+    app.open("requests");
+    let now = marquee_plugin::now() / 1000;
+    let declined = json!({"answered_at": now - 5 * 86400, "reason": "Not now", "ask_again_at": now + 25 * 86400 - 60});
+    let list = json!({"admin": false, "waiting": null, "lidarr": true, "open_max": 20,
+        "requests": [request(1, Some("Slow Weather"), "pending", json!({})), request(2, None, "declined", declined)]});
+    app.answer("/requests", 200, list);
+    assert!(app.shows("requests", "Mara Lind · Album · 2010 · asked 2 hours ago"));
+    assert!(app.shows("requests", "Everything by Mara Lind") && app.shows("requests", "5 days ago: Not now · you can ask again in 25 days"));
+    assert!(app.out.is_empty(), "only an admin's list is asked for by an admin");
+    assert_eq!(app.timer, Some(60));
+    app.press("requests", "withdraw:1");
+    assert!(!app.shows("requests", "withdraw:1"), "once is enough");
+    let asked = app.answer_with("/requests/1", 204, &[], "");
+    assert_eq!(asked.method, HttpMethod::Delete);
+    app.answer("/requests", 200, json!({"admin": false, "lidarr": true, "requests": []}));
+    assert!(app.shows("requests", "No requests"));
+    assert_eq!((app.said, app.timer), (vec!["Request withdrawn".to_string()], None));
+}
+
+/// An admin's Requests page, with one waiting.
+fn admin() -> App {
+    let mut app = App::signed_in();
+    app.open("requests");
+    app.answer("/requests", 200, json!({"admin": true, "waiting": 1, "lidarr": true, "requests": []}));
+    let by = json!({"by": [{"name": "sam", "at": 1}, {"name": "ada", "at": 2}], "error": "Lidarr did not answer"});
+    app.answer("/admin/requests", 200, json!({"waiting": [request(7, Some("Slow Weather"), "pending", by)], "answered": [], "lidarr": true}));
+    app
+}
+
+#[test]
+fn an_admin_approves_or_hears_why_not() {
+    let mut app = admin();
+    assert!(app.shows("requests", "sam, ada · 2 hours ago · Lidarr did not answer"));
+    app.press("requests", "approve:7");
+    assert!(app.shows("requests", "Sending") && !app.shows("requests", "approve:7"));
+    let asked = app.answer("/admin/requests/7/approve", 502, json!({"error": "Lidarr wants another key"}));
+    assert_eq!((asked.method, asked.body.as_deref()), (HttpMethod::Post, Some("{}")));
+    assert!(app.shows("requests", "approve:7"));
+    app.press("requests", "approve:7");
+    app.answer("/admin/requests/7/approve", 200, json!({"status": "approved", "people": 2}));
+    assert_eq!(app.said, ["Lidarr wants another key", "Approved and sent to Lidarr"]);
+}
+
+#[test]
+fn a_decline_takes_a_reason_and_a_poll_leaves_it_be() {
+    let mut app = admin();
+    app.press("requests", "decline:7");
+    assert!(app.shows("requests", "Why not Slow Weather?"));
+    let before = app.pages["requests"].clone();
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/requests", 200, json!({"admin": true, "lidarr": true, "requests": [request(9, None, "pending", json!({}))]}));
+    assert_eq!(app.pages["requests"], before, "what is being typed is not drawn over");
+    app.enter("requests", "reason", "Already here");
+    let asked = app.answer("/admin/requests/7/decline", 200, json!({"status": "declined", "people": 2}));
+    assert_eq!(asked.body.as_deref(), Some(r#"{"reason":"Already here"}"#));
+    assert!(app.shows("requests", "Everything by Mara Lind"));
+}
+
+#[test]
+fn an_outage_is_tried_again_a_few_times_with_the_last_list_kept() {
+    let mut app = admin();
+    let mut waits = vec![];
+    for _ in 0..6 {
+        app.send(Event::Timer { id: "look".into() });
+        app.answer("/admin/requests", 200, json!({"waiting": [], "answered": []}));
+        app.away("/requests");
+        waits.push(app.timer);
+    }
+    assert_eq!(waits[..5], [2, 4, 8, 15, 30].map(Some));
+    assert!(app.shows("requests", "is not answering") && app.shows("requests", "To answer"));
+}
+
+#[test]
+fn an_ended_session_goes_back_to_the_sign_in() {
+    let mut app = App::signed_in();
+    app.open("requests");
+    app.answer("/requests", 401, json!({"error": "not signed in"}));
+    assert_eq!(storage::get("session"), None);
+    assert!(app.shows("requests", "Not signed in"));
+    app.open("account");
+    app.answer("/setup/status", 200, status());
+    assert!(app.shows("account", "Your sign-in has ended") && app.shows("account", "Password for sam"));
+}
+
+#[test]
+fn an_older_eva_core_is_said_to_be_too_old() {
+    let mut app = App::signed_in();
+    app.open("requests");
+    app.answer("/requests", 404, json!({"error": "not found"}));
+    assert!(app.shows("requests", "too old") && app.timer.is_none());
 }

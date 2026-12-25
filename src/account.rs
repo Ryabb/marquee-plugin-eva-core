@@ -30,16 +30,19 @@ pub struct Account {
     signing_in: bool,
     /// Why there is no session, over the fields.
     problem: Option<String>,
-    admin: bool,
 }
 
 impl Account {
+    /// Nothing answered: it may be back in a moment.
+    pub fn away(&self) -> bool {
+        self.core == Core::Away
+    }
+
     /// The sign-in is shown again, with the reason it is needed.
     pub fn signed_out(&mut self, user: Option<String>, why: &str) {
         self.user = user;
         self.problem = Some(why.into());
         self.signing_in = false;
-        self.admin = false;
     }
 }
 
@@ -61,7 +64,7 @@ impl Eva {
                     title: fill(w.signed_in, &session.user),
                     line: format!("{} · {}", fill(w.version, version), server.host()),
                     tone: Tone::Plain,
-                    status: if a.admin { w.admin.into() } else { String::new() },
+                    status: if self.requests.admin() { w.admin.into() } else { String::new() },
                     buttons: vec![row_button("sign-out", w.sign_out)],
                 }),
             ],
@@ -88,6 +91,10 @@ impl Eva {
 
     pub fn account_opened(&mut self) {
         self.ask(Job::Setup, HttpMethod::Get, "/setup/status", None);
+        // Says whether the session still holds, and whether it is an admin's.
+        if self.session.is_some() {
+            self.requests_opened();
+        }
     }
 
     pub fn account_pressed(&mut self, id: &str) {
@@ -101,9 +108,9 @@ impl Eva {
                 self.account.problem = None;
             }
             "sign-out" => {
-                self.jobs.clear();
+                let user = self.session.as_ref().map(|s| s.user.clone());
                 self.ask(Job::Logout, HttpMethod::Post, "/auth/logout", Some(json!({})));
-                let user = self.session.take().map(|s| s.user);
+                self.end_session();
                 Session::forget();
                 self.account = Account { core: std::mem::take(&mut self.account.core), user, ..Account::default() };
                 self.show_all();
@@ -149,9 +156,8 @@ impl Eva {
                     if !session.save() {
                         self.notify(w.not_kept);
                     }
-                    self.account.admin = login.is_admin;
                     self.session = Some(session);
-                    return;
+                    return self.requests_opened();
                 }
                 (Some(_), None, _) => w.no_cookie.into(),
                 _ => w.odd_answer.into(),

@@ -342,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
         if call == ("GET", "admin/requests"):
             return 200, requests_all(), ()
         if self.command == "POST" and p[:2] == ["admin", "requests"] and p[3] in ("approve", "decline"):
-            return 200, answer(int(p[2]), user, p[3] + "d" if p[3] == "approve" else "declined", body.get("reason")), ()
+            return 200, answer(int(p[2]), user, "approved" if p[3] == "approve" else "declined", body.get("reason")), ()
         if call == ("GET", "downloads"):
             return 200, downloads(), ()
         if self.command == "POST" and p[0] == "downloads" and p[2] == "search":

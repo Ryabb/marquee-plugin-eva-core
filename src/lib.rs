@@ -4,31 +4,42 @@
 
 mod account;
 mod api;
+mod load;
 mod nodes;
+mod requests;
+mod when;
 mod words;
 
 use std::collections::BTreeMap;
 
-use marquee_plugin::ui::Node;
+use marquee_plugin::ui::{Node, Tone};
 use marquee_plugin::{Action, Event, HttpMethod, HttpResult, Plugin, ServerInfo, notify, show_page};
 use serde_json::Value;
 
 use account::Account;
 use api::{Answer, Session};
+use nodes::notice;
+use requests::Requests;
 use words::{Words, words};
+
+/// How long a page is taken to be still looked at after it was last opened or used, in ms: the
+/// app does not say when it is left.
+const WATCHED: i64 = 10 * 60 * 1000;
 
 /// The pages of plugin.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Account,
+    Requests,
 }
 
 impl Page {
-    const ALL: [Page; 1] = [Page::Account];
+    const ALL: [Page; 2] = [Page::Account, Page::Requests];
 
     fn id(self) -> &'static str {
         match self {
             Page::Account => "account",
+            Page::Requests => "requests",
         }
     }
 
@@ -43,6 +54,12 @@ enum Job {
     Setup,
     Login,
     Logout,
+    Requests,
+    /// An admin's list of them.
+    Everyones,
+    Withdraw(i64),
+    Approve(i64),
+    Decline(i64),
 }
 
 /// The server Marquee Player is signed in to, taken to be eva-core until it answers otherwise.
@@ -70,6 +87,10 @@ struct Eva {
     server: Option<Server>,
     session: Option<Session>,
     account: Account,
+    requests: Requests,
+    /// The page last opened, and when it was last opened or used.
+    open: Option<Page>,
+    used: i64,
     /// Requests out, by ID. One forgotten here (a sign-out) has its answer left unread.
     jobs: BTreeMap<String, Job>,
     asked: u64,
@@ -91,7 +112,7 @@ impl Eva {
     /// Asks eva-core, unless the same is already asked and not answered yet.
     fn ask(&mut self, job: Job, method: HttpMethod, path: &str, body: Option<Value>) {
         let Some(server) = &self.server else { return };
-        if self.jobs.values().any(|j| *j == job) {
+        if self.jobs_has(&job) {
             return;
         }
         self.asked += 1;
@@ -100,9 +121,28 @@ impl Eva {
         self.jobs.insert(id, job);
     }
 
+    fn jobs_has(&self, job: &Job) -> bool {
+        self.jobs.values().any(|j| j == job)
+    }
+
+    /// Says how something asked for went: `done`, or why not.
+    fn say_outcome(&mut self, answer: Answer, done: &str) {
+        let w = self.words();
+        self.notify(match answer {
+            Answer::Good { .. } => done.to_string(),
+            Answer::Away => format!("{}. {}", w.away, w.away_text),
+            Answer::Missing => w.gone.into(),
+            Answer::No(why) => why,
+            _ => w.failed.into(),
+        });
+    }
+
     fn show(&mut self, page: Page) {
+        let w = self.words();
         let nodes = match page {
             Page::Account => self.account_page(),
+            _ if self.session.is_none() => vec![notice(w.signed_out, w.signed_out_text, Tone::Plain, None)],
+            Page::Requests => self.requests_page(),
         };
         if self.shown.get(&page) != Some(&nodes) {
             self.out.push(show_page(page.id(), nodes.clone()));
@@ -114,16 +154,42 @@ impl Eva {
         Page::ALL.into_iter().for_each(|p| self.show(p));
     }
 
-    fn opened(&mut self, page: Page) {
+    /// Reads again what the page shows.
+    fn look(&mut self, page: Page) {
         match page {
             Page::Account => self.account_opened(),
+            _ if self.session.is_none() => {}
+            Page::Requests => self.requests_opened(),
         }
         self.show(page);
+    }
+
+    /// One of its pages was opened, or something on it used.
+    fn used(&mut self, page: Page) {
+        self.open = Some(page);
+        self.used = marquee_plugin::now();
+    }
+
+    /// Sets the one timer for when the open page is worth reading again, if it is.
+    fn pace(&mut self) {
+        let watched = marquee_plugin::now() - self.used < WATCHED;
+        let after = match self.open {
+            Some(Page::Account) => (self.account.away() && watched).then_some(5),
+            _ if self.session.is_none() => None,
+            Some(Page::Requests) => self.requests.retry().or((self.requests.may_change() && watched).then_some(60)),
+            None => None,
+        };
+        let id = "look".to_string();
+        self.out.push(match after {
+            Some(seconds) => Action::SetTimer { id, after: seconds * 1000, every: None },
+            None => Action::CancelTimer { id },
+        });
     }
 
     fn pressed(&mut self, page: Page, id: &str) {
         match page {
             Page::Account => self.account_pressed(id),
+            Page::Requests => self.requests_pressed(id),
         }
         self.show(page);
     }
@@ -131,6 +197,7 @@ impl Eva {
     fn submitted(&mut self, page: Page, id: &str, value: &str) {
         match page {
             Page::Account => self.account_submitted(id, value),
+            Page::Requests => self.requests_submitted(id, value),
         }
         self.show(page);
     }
@@ -141,12 +208,23 @@ impl Eva {
         if answer == Answer::SignIn && !matches!(job, Job::Setup | Job::Login | Job::Logout) {
             return self.session_over();
         }
+        let w = self.words();
         match job {
             Job::Setup => self.setup_answered(answer),
             Job::Login => self.login_answered(answer),
             Job::Logout => {}
+            Job::Requests => self.requests_answered(answer),
+            Job::Everyones => self.everyones_answered(answer),
+            Job::Withdraw(_) => self.request_changed(answer, w.withdrawn),
+            Job::Approve(_) => self.request_changed(answer, w.approve_done),
+            Job::Decline(_) => self.request_changed(answer, w.decline_done),
         }
-        self.show_all();
+        for page in Page::ALL {
+            // Shown again, the reason being typed would be gone.
+            if page != Page::Requests || !self.requests.declining() {
+                self.show(page);
+            }
+        }
     }
 
     /// Signed in to a server, to another, or out. A session belongs to the address that gave it,
@@ -180,11 +258,13 @@ impl Eva {
     fn end_session(&mut self) {
         self.session = None;
         self.jobs.clear();
+        self.requests = Requests::default();
     }
 }
 
 impl Plugin for Eva {
     fn event(&mut self, event: Event) -> Vec<Action> {
+        let paced = matches!(event, Event::PageOpened { .. } | Event::Pressed { .. } | Event::Submitted { .. } | Event::HttpDone { .. });
         match event {
             Event::Started { .. } => self.show_all(),
             Event::LanguageChanged { language } => {
@@ -194,22 +274,33 @@ impl Plugin for Eva {
             Event::ServerChanged { server } => self.server_changed(server.and_then(Server::of)),
             Event::PageOpened { page } => {
                 if let Some(p) = Page::of(&page) {
-                    self.opened(p);
+                    self.used(p);
+                    self.look(p);
                 }
             }
             Event::Pressed { page, id } => {
                 if let Some(p) = Page::of(&page) {
+                    self.used(p);
                     self.pressed(p, &id);
                 }
             }
             Event::Submitted { page, id, value } => {
                 if let Some(p) = Page::of(&page) {
+                    self.used(p);
                     self.submitted(p, &id, value.trim());
+                }
+            }
+            Event::Timer { .. } => {
+                if let Some(p) = self.open {
+                    self.look(p);
                 }
             }
             Event::HttpDone { id, result } => self.answered(&id, result),
             Event::Refused { action, why } => marquee_plugin::warn(&format!("{action} was refused: {why}")),
             _ => {}
+        }
+        if paced {
+            self.pace();
         }
         std::mem::take(&mut self.out)
     }

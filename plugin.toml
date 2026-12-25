@@ -14,3 +14,8 @@ network = ["$server"]
 id = "account"
 title = "eva-core"
 icon = "link"
+
+[[pages]]
+id = "requests"
+title = "Requests"
+icon = "heart"

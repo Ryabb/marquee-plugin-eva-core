@@ -112,8 +112,6 @@ pub struct Setup {
 #[derive(Debug, Deserialize)]
 pub struct Login {
     pub username: String,
-    #[serde(default)]
-    pub is_admin: bool,
 }
 
 #[cfg(test)]
