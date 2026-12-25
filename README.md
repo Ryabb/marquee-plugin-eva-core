@@ -19,11 +19,16 @@ lacks, gets it through Lidarr, and picks artists for you.
   [`feat/plugin-support`](https://github.com/Ryabb/MarqueePlayer/tree/feat/plugin-support)
   branch, at the commit `Cargo.toml` names or later.
 - eva-core, set up, with its `/rest` passthrough on (as its server install has it). The plugin
-  is written for the API of 2.23.2 and has been tried against the stand-in in `mock/`, not yet
-  against a real server.
+  is written for the API of 2.23.2. Its pages have been read from a real 2.23.3; what changes
+  something (asking, answering, searching again) has been tried only against the stand-in in
+  `mock/`.
 - **Marquee Player signed in at eva-core's own address**, not Navidrome's. eva-core passes your
   music on from Navidrome, and the plugin may only reach the server the app is signed in to, at
   that very address and port. The plugin's page says so when it finds something else there.
+- **An address without another sign-in in front of it.** Where a proxy asks for one first
+  (Authelia or Cloudflare Access, say), neither Marquee Player nor the plugin can answer it. Use
+  eva-core's own address on your network, or let `/api/v1/*` and `/rest/*` through the proxy:
+  they are then guarded by eva-core's own sign-in alone.
 
 ## Install
 

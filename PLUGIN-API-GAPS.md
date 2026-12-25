@@ -13,7 +13,8 @@ does instead. The ones that cost the user most come first.
   session cookie. Instead: they come from Deezer's own host, which then sees the user. Would
   help: headers for a tile's `image`, sent only to a host the plugin may reach.
 - **A picture's redirect to another host is not followed**, so covers from the Cover Art Archive
-  cannot be shown at all. Instead: releases are rows without covers.
+  cannot be shown at all. Instead: releases are rows without covers. The few artist pictures
+  eva-core points to at Wikimedia Commons are left out too.
 - **Storage is a plain file**, and holds the session cookie. Would help: a sealed value, as the
   app keeps its own sign-ins.
 
