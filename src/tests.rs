@@ -345,9 +345,6 @@ fn artist(admin: bool, requests: Value) -> App {
     app.answer("/catalog/search?q=mara%20%26%20co", 200, json!({"artists": [hit, far]}));
     app.press("find", "artist:a1");
     app.answer("/requests", 200, json!({"admin": admin, "lidarr": true, "requests": requests}));
-    if admin {
-        app.answer("/admin/requests", 200, json!({"waiting": [], "answered": []}));
-    }
     app
 }
 
@@ -385,8 +382,10 @@ fn an_admin_gets_a_release_and_sees_it_come() {
     app.send(Event::Timer { id: "look".into() });
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("downloading"))])));
     assert!(app.shows("find", "2010 · 50%"));
+    app.answer("/requests", 200, json!({"admin": true, "lidarr": true, "requests": []}));
     app.send(Event::Timer { id: "look".into() });
     app.answer("/catalog/artists/a1", 200, releases(json!([release("r1", "Slow Weather", "Album", json!("library"))])));
+    assert!(app.out.is_empty(), "only the artist is read again: {:?}", app.out);
     assert_eq!(app.timer, None);
     app.press("find", "back");
     assert!(app.shows("find", "artist:a1"));

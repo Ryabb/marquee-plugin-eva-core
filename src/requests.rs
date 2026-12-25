@@ -11,7 +11,7 @@ use crate::load::Load;
 use crate::nodes::{field, node, notice, row_button, section, toned};
 use crate::when::{ago, days_until};
 use crate::words::{Words, fill};
-use crate::{Eva, Job};
+use crate::{Eva, Job, Page};
 
 /// Answered requests an admin is shown, of the 90 days eva-core gives.
 const ANSWERED: usize = 20;
@@ -193,8 +193,13 @@ impl Eva {
         })
     }
 
-    pub fn requests_opened(&mut self) {
+    /// One's own requests, which say too whether one is an admin.
+    pub fn read_own_requests(&mut self) {
         self.ask(Job::Requests, HttpMethod::Get, "/requests", None);
+    }
+
+    pub fn requests_opened(&mut self) {
+        self.read_own_requests();
         if self.requests.admin() {
             self.ask(Job::Everyones, HttpMethod::Get, "/admin/requests", None);
         }
@@ -233,7 +238,7 @@ impl Eva {
         let was_admin = self.requests.admin();
         self.requests.mine.answered(answer, w);
         // The first time it is known; after that both are asked for together.
-        if self.requests.admin() && !was_admin {
+        if self.requests.admin() && !was_admin && self.open == Some(Page::Requests) {
             self.ask(Job::Everyones, HttpMethod::Get, "/admin/requests", None);
         }
     }
@@ -250,7 +255,7 @@ impl Eva {
     /// A withdrawal or an admin's answer went through, or not; the lists say what is so now.
     pub fn request_changed(&mut self, answer: Answer, done: &str) {
         self.say_outcome(answer, done);
-        self.requests_opened();
+        if self.open == Some(Page::Requests) { self.requests_opened() } else { self.read_own_requests() }
     }
 }
 

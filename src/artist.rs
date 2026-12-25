@@ -118,14 +118,14 @@ impl Eva {
     /// Opens an artist in `page`'s place.
     pub fn open_artist(&mut self, page: Page, mbid: &str, name: &str) {
         self.views.insert(page, View::of(mbid, name));
+        // What was asked for already, and whether asking gets it at once.
+        self.read_own_requests();
         self.artist_opened(page);
     }
 
     pub fn artist_opened(&mut self, page: Page) {
         let Some(mbid) = self.views.get(&page).map(|v| v.mbid.clone()) else { return };
         self.ask(Job::Artist(mbid.clone()), HttpMethod::Get, &format!("/catalog/artists/{mbid}"), None);
-        // What was asked for already, and whether asking gets it at once.
-        self.requests_opened();
     }
 
     pub fn artist_page(&self, view: &View, back: &str) -> Vec<Node> {
@@ -254,7 +254,7 @@ impl Eva {
         for view in self.views.values_mut().filter(|v| sent && v.mbid == artist) {
             view.sent.insert(release.clone().unwrap_or_default());
         }
-        self.requests_opened();
+        self.read_own_requests();
     }
 
     pub fn artist_answered(&mut self, mbid: &str, answer: Answer) {

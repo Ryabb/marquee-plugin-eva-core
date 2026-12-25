@@ -93,7 +93,7 @@ impl Eva {
         self.ask(Job::Setup, HttpMethod::Get, "/setup/status", None);
         // Says whether the session still holds, and whether it is an admin's.
         if self.session.is_some() {
-            self.requests_opened();
+            self.read_own_requests();
         }
     }
 
@@ -157,7 +157,7 @@ impl Eva {
                         self.notify(w.not_kept);
                     }
                     self.session = Some(session);
-                    return self.requests_opened();
+                    return self.read_own_requests();
                 }
                 (Some(_), None, _) => w.no_cookie.into(),
                 _ => w.odd_answer.into(),
