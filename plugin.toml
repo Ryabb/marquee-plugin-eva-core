@@ -17,6 +17,16 @@ title = "eva-core"
 icon = "link"
 
 [[pages]]
+id = "discover"
+title = "Discover"
+icon = "sparkle"
+
+[[pages]]
+id = "find"
+title = "Find artists"
+icon = "search"
+
+[[pages]]
 id = "requests"
 title = "Requests"
 icon = "heart"
@@ -25,8 +35,3 @@ icon = "heart"
 id = "downloads"
 title = "Downloads"
 icon = "download"
-
-[[pages]]
-id = "find"
-title = "Find artists"
-icon = "search"

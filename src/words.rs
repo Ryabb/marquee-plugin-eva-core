@@ -123,6 +123,16 @@ words! {
     yes_all: "Yes, all {}",
     no: "No",
     all_sent: "Everything was sent to Lidarr.",
+    // Discover
+    loading_picks: "Loading your picks",
+    making_picks: "Finding new picks",
+    no_picks: "No picks yet",
+    no_picks_text: "They come from what you play. Play some music, or ask for picks now.",
+    picks_failed: "The last search for picks failed: {}",
+    picks_made: "Picked {}",
+    new_picks: "Find new picks",
+    because_of: "Because of {}",
+    back_to_picks: "Back to the picks",
 }
 
 /// The words for a language tag (BCP 47). English is all there is so far.

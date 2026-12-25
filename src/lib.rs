@@ -5,6 +5,7 @@
 mod account;
 mod api;
 mod artist;
+mod discover;
 mod downloads;
 mod find;
 mod load;
@@ -22,6 +23,7 @@ use serde_json::Value;
 use account::Account;
 use api::{Answer, Session};
 use artist::View;
+use discover::Picks;
 use find::Find;
 use load::Load;
 use nodes::notice;
@@ -36,17 +38,19 @@ const WATCHED: i64 = 10 * 60 * 1000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Account,
+    Discover,
+    Find,
     Requests,
     Downloads,
-    Find,
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::Account, Page::Requests, Page::Downloads, Page::Find];
+    const ALL: [Page; 5] = [Page::Account, Page::Discover, Page::Find, Page::Requests, Page::Downloads];
 
     fn id(self) -> &'static str {
         match self {
             Page::Account => "account",
+            Page::Discover => "discover",
             Page::Requests => "requests",
             Page::Downloads => "downloads",
             Page::Find => "find",
@@ -72,6 +76,9 @@ enum Job {
     Decline(i64),
     Downloads,
     SearchAgain(i64),
+    Discover,
+    /// New picks.
+    Refresh,
     Find(String),
     Artist(String),
     /// A release of an artist's, or everything.
@@ -105,6 +112,7 @@ struct Eva {
     account: Account,
     requests: Requests,
     downloads: Load<downloads::List>,
+    picks: Load<Picks>,
     find: Find,
     /// The artist open in a page's place.
     views: BTreeMap<Page, View>,
@@ -165,6 +173,7 @@ impl Eva {
             Page::Requests => self.requests_page(),
             Page::Downloads => self.downloads_page(),
             Page::Find => self.find_page(),
+            Page::Discover => self.discover_page(),
         };
         if self.shown.get(&page) != Some(&nodes) {
             self.out.push(show_page(page.id(), nodes.clone()));
@@ -184,6 +193,7 @@ impl Eva {
             Page::Requests => self.requests_opened(),
             Page::Downloads => self.downloads_opened(),
             Page::Find => self.find_opened(),
+            Page::Discover => self.discover_opened(),
         }
         self.show(page);
     }
@@ -213,6 +223,7 @@ impl Eva {
                 view.load.retry().or((view.moving() && watched).then_some(10))
             }
             Some(Page::Find) => self.find.load.retry(),
+            Some(Page::Discover) => self.picks.retry().or((self.picks.building() && watched).then_some(3)),
             None => None,
         };
         let id = "look".to_string();
@@ -228,6 +239,7 @@ impl Eva {
             Page::Requests => self.requests_pressed(id),
             Page::Downloads => self.downloads_pressed(id),
             Page::Find => self.find_pressed(id),
+            Page::Discover => self.discover_pressed(id),
         }
         self.show(page);
     }
@@ -236,7 +248,7 @@ impl Eva {
         match page {
             Page::Account => self.account_submitted(id, value),
             Page::Requests => self.requests_submitted(id, value),
-            Page::Downloads => {}
+            Page::Downloads | Page::Discover => {}
             Page::Find => self.find_submitted(id, value),
         }
         self.show(page);
@@ -260,6 +272,8 @@ impl Eva {
             Job::Decline(_) => self.request_changed(answer, w.decline_done),
             Job::Downloads => self.downloads.answered(answer, w),
             Job::SearchAgain(_) => self.search_again_answered(answer),
+            Job::Discover => self.picks.answered(answer, w),
+            Job::Refresh => self.refresh_answered(answer),
             Job::Find(query) => self.find_answered(&query, answer),
             Job::Artist(mbid) => self.artist_answered(&mbid, answer),
             Job::Get { artist, release } => self.get_answered(&artist, release, answer),
@@ -305,6 +319,7 @@ impl Eva {
         self.jobs.clear();
         self.requests = Requests::default();
         self.downloads = Load::default();
+        self.picks = Load::default();
         self.find = Find::default();
         self.views.clear();
     }

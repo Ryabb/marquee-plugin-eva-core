@@ -420,3 +420,62 @@ fn everything_is_asked_for_only_after_a_second_press() {
     assert!(asked.body.unwrap().contains("\"whole_discography\":true"));
     assert!(app.shows("find", "Everything was sent to Lidarr") && !app.shows("find", "get:r"));
 }
+
+fn picks(state: &str, items: Value) -> Value {
+    json!({"status": {"state": state, "generated_at": "2026-01-01T00:00:00Z", "error": "ListenBrainz did not answer", "phase": "artists like yours, 12 of 40"},
+        "sections": [{"id": "for_you", "title": "Picked for you", "items": items}], "mode": "balanced"})
+}
+
+#[test]
+fn picks_open_their_artist_and_say_why() {
+    let mut app = App::signed_in();
+    app.open("discover");
+    let pick = json!({"mbid": "a1", "name": "Mara Lind", "image_url": null, "because_of": ["Low Tide Choir", "Mira Vance"], "note": null, "tags": ["ambient"]});
+    let tagged = json!({"mbid": "a2", "name": "Atlas & Fern", "because_of": [], "note": null, "tags": ["folk", "indie"]});
+    let owned = json!({"mbid": null, "navidrome_id": "n1", "name": "Low Tide Choir", "because_of": null, "note": "31 plays", "tags": []});
+    app.answer("/discover", 200, picks("ready", json!([pick, tagged, owned])));
+    assert!(app.shows("discover", "Because of Low Tide Choir") && app.shows("discover", "folk, indie") && !app.shows("discover", "31 plays"));
+    assert_eq!(app.timer, None);
+    app.press("discover", "artist:a1");
+    assert!(app.shows("discover", "Loading Mara Lind"));
+    app.answer("/catalog/artists/a1", 200, releases(json!([])));
+    app.press("discover", "back");
+    assert!(app.shows("discover", "Picked for you"));
+}
+
+#[test]
+fn new_picks_are_waited_for_with_the_last_ones_kept() {
+    let mut app = App::signed_in();
+    app.open("discover");
+    let pick = json!([{"mbid": "a1", "name": "Mara Lind", "tags": []}]);
+    app.answer("/discover", 200, picks("ready", pick.clone()));
+    app.press("discover", "refresh");
+    app.answer("/discover/refresh", 409, json!(""));
+    app.answer("/discover", 200, picks("running", pick.clone()));
+    assert!(app.shows("discover", "Finding new picks · artists like yours, 12 of 40") && app.shows("discover", "Mara Lind"));
+    assert_eq!((app.timer, app.said.len()), (Some(3), 0));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/discover", 200, picks("failed", pick));
+    assert!(app.shows("discover", "ListenBrainz did not answer") && app.timer.is_none());
+}
+
+#[test]
+fn a_first_build_is_busy_until_there_are_picks() {
+    let mut app = App::signed_in();
+    app.open("discover");
+    app.answer("/discover", 200, picks("running", json!([])));
+    assert!(app.shows("discover", "\"busy\":true") && app.timer == Some(3));
+    app.send(Event::Timer { id: "look".into() });
+    app.answer("/discover", 200, picks("ready", json!([])));
+    assert!(app.shows("discover", "No picks yet") && app.shows("discover", "refresh"));
+}
+
+#[test]
+fn every_page_of_the_manifest_is_shown_from_the_start() {
+    let manifest = include_str!("../plugin.toml");
+    let app = App::new();
+    for page in Page::ALL {
+        assert!(manifest.contains(&format!("id = \"{}\"", page.id())) && app.pages.contains_key(page.id()), "{page:?}");
+    }
+    assert_eq!(manifest.matches("[[pages]]").count(), Page::ALL.len());
+}
